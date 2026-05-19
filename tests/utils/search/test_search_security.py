@@ -33,6 +33,30 @@ def test_node_search_filter_constructor_keeps_valid_label_expression():
     assert filter_params == {}
 
 
+def test_node_search_filter_constructor_uses_falkordb_compatible_label_expression():
+    filters = SearchFilters(node_labels=['Person', 'Organization'])
+
+    filter_queries, filter_params = node_search_filter_query_constructor(
+        filters, GraphProvider.FALKORDB
+    )
+
+    assert filter_queries == ['(n:Person OR n:Organization)']
+    assert filter_params == {}
+
+
+def test_edge_search_filter_constructor_uses_falkordb_compatible_label_expression():
+    filters = SearchFilters(node_labels=['Person', 'Organization'])
+
+    filter_queries, filter_params = edge_search_filter_query_constructor(
+        filters, GraphProvider.FALKORDB
+    )
+
+    assert filter_queries == [
+        '(n:Person OR n:Organization) AND (m:Person OR m:Organization)'
+    ]
+    assert filter_params == {}
+
+
 def test_node_search_filter_constructor_rejects_unsafe_labels_bypassing_pydantic():
     filters = SearchFilters.model_construct(node_labels=['Entity`) DETACH DELETE x //'])
 

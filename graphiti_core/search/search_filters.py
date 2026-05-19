@@ -83,6 +83,13 @@ def cypher_to_opensearch_operator(op: ComparisonOperator) -> str:
     return mapping.get(op, op.value)
 
 
+def _node_label_filter(variable: str, node_labels: list[str], provider: GraphProvider) -> str:
+    if provider == GraphProvider.FALKORDB:
+        return '(' + ' OR '.join(f'{variable}:{label}' for label in node_labels) + ')'
+
+    return f'{variable}:' + '|'.join(node_labels)
+
+
 def node_search_filter_query_constructor(
     filters: SearchFilters,
     provider: GraphProvider,
@@ -97,8 +104,7 @@ def node_search_filter_query_constructor(
             node_label_filter = 'list_has_all(n.labels, $labels)'
             filter_params['labels'] = filters.node_labels
         else:
-            node_labels = '|'.join(filters.node_labels)
-            node_label_filter = 'n:' + node_labels
+            node_label_filter = _node_label_filter('n', filters.node_labels, provider)
         filter_queries.append(node_label_filter)
 
     return filter_queries, filter_params
@@ -142,8 +148,9 @@ def edge_search_filter_query_constructor(
             )
             filter_params['labels'] = filters.node_labels
         else:
-            node_labels = '|'.join(filters.node_labels)
-            node_label_filter = 'n:' + node_labels + ' AND m:' + node_labels
+            source_filter = _node_label_filter('n', filters.node_labels, provider)
+            target_filter = _node_label_filter('m', filters.node_labels, provider)
+            node_label_filter = source_filter + ' AND ' + target_filter
         filter_queries.append(node_label_filter)
 
     if filters.valid_at is not None:
