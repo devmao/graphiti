@@ -72,7 +72,9 @@ class FalkorEntityNodeOperations(EntityNodeOperations):
             'summary': node.summary,
             'created_at': node.created_at,
         }
-        entity_data.update(node.attributes or {})
+        for k, v in (node.attributes or {}).items():
+            if k not in entity_data:
+                entity_data[k] = v
         entity_data = _sanitize_for_falkordb(entity_data)
         labels = ':'.join(list(set(node.labels + ['Entity'])))
 
@@ -103,7 +105,9 @@ class FalkorEntityNodeOperations(EntityNodeOperations):
                 'name_embedding': node.name_embedding,
                 'labels': list(set(node.labels + ['Entity'])),
             }
-            entity_data.update(node.attributes or {})
+            for k, v in (node.attributes or {}).items():
+                if k not in entity_data:
+                    entity_data[k] = v
             prepared.append(_sanitize_for_falkordb(entity_data))
 
         # FalkorDB returns a list of (query, params) tuples for bulk save
