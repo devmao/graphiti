@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pydantic import BaseModel
 
-from graphiti_core.edges import EntityEdge
+from graphiti_core.edges import EntityEdge, get_entity_edge_from_record
+from graphiti_core.driver.driver import GraphProvider
 from graphiti_core.nodes import EntityNode, EpisodicNode
 from graphiti_core.search.search_config import SearchResults
 from graphiti_core.utils.maintenance.edge_operations import (
@@ -97,6 +98,45 @@ def mock_previous_episodes():
             source_description='Test source description',
         )
     ]
+
+
+def test_get_entity_edge_from_record_coerces_null_episodes_to_empty_list():
+    now = datetime.now(timezone.utc)
+    record = {
+        'uuid': 'edge_uuid',
+        'source_node_uuid': 'source_uuid',
+        'target_node_uuid': 'target_uuid',
+        'fact': 'Source works with target',
+        'fact_embedding': None,
+        'name': 'WORKS_WITH',
+        'group_id': 'group_1',
+        'episodes': None,
+        'created_at': now,
+        'expired_at': None,
+        'valid_at': None,
+        'invalid_at': None,
+        'reference_time': None,
+        'attributes': {
+            'uuid': 'edge_uuid',
+            'source_node_uuid': 'source_uuid',
+            'target_node_uuid': 'target_uuid',
+            'fact': 'Source works with target',
+            'name': 'WORKS_WITH',
+            'group_id': 'group_1',
+            'episodes': None,
+            'created_at': now,
+            'expired_at': None,
+            'valid_at': None,
+            'invalid_at': None,
+            'reference_time': None,
+            'custom_attribute': 'kept',
+        },
+    }
+
+    edge = get_entity_edge_from_record(record, GraphProvider.FALKORDB)
+
+    assert edge.episodes == []
+    assert edge.attributes == {'custom_attribute': 'kept'}
 
 
 # Run the tests
