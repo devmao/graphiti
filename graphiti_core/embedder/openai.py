@@ -64,7 +64,7 @@ class OpenAIEmbedder(EmbedderClient):
 
     async def create_batch(self, input_data_list: list[str]) -> list[list[float]]:
         # Replace empty strings with a placeholder to avoid API rejection
-        sanitized = [s if s.strip() else " " for s in input_data_list]
+        sanitized = [s if s.strip() else ' ' for s in input_data_list]
         result = await self.client.embeddings.create(
             input=sanitized, model=self.config.embedding_model
         )

@@ -119,6 +119,8 @@ class OpenAIGenericClient(LLMClient):
         structured_output_mode (StructuredOutputMode): How structured output is requested.
     """
 
+    MAX_RETRIES: int = 2
+
     def __init__(
         self,
         config: LLMConfig | None = None,
