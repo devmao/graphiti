@@ -29,25 +29,18 @@ from graphiti_core.llm_client.errors import EmptyResponseError, RateLimitError
 from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
 from graphiti_core.prompts.models import Message
 
-
 # ---------------------------------------------------------------------------
-# Simple mock helper (tuple-return aware, for _generate_response tests)
+# Simple mock helper for _generate_response tests
 # ---------------------------------------------------------------------------
 
-def _make_simple_client(
-    content: str, prompt_tokens: int = 10, completion_tokens: int = 5
-) -> OpenAIGenericClient:
-    """Return an OpenAIGenericClient whose underlying API call returns *content*.
 
-    The mock response includes a usage object with token counts so that
-    the tuple return (dict, input_tokens, output_tokens) is fully exercised.
-    """
+def _make_simple_client(content: str) -> OpenAIGenericClient:
+    """Return an OpenAIGenericClient whose underlying API call returns *content*."""
     choice = SimpleNamespace(
         message=SimpleNamespace(content=content),
         finish_reason='stop',
     )
-    usage = SimpleNamespace(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
-    mock_response = SimpleNamespace(choices=[choice], usage=usage)
+    mock_response = SimpleNamespace(choices=[choice], usage=None)
 
     mock_openai = AsyncMock()
     mock_openai.chat.completions.create = AsyncMock(return_value=mock_response)
@@ -113,62 +106,55 @@ def _make_client(content: str = '{"foo": "bar"}', error: Exception | None = None
 
 
 # ---------------------------------------------------------------------------
-# Code-fence stripping tests  (_generate_response tuple-return path)
+# Code-fence stripping tests
 # ---------------------------------------------------------------------------
 
-class TestCodeFenceStripping:
-    """OpenAIGenericClient strips markdown code fences before JSON parsing.
 
-    On the devmao fork, _generate_response returns tuple[dict, int, int]
-    (parsed JSON, input_tokens, output_tokens).
-    """
+class TestCodeFenceStripping:
+    """OpenAIGenericClient strips markdown code fences before JSON parsing."""
 
     @pytest.mark.asyncio
     async def test_plain_json_unchanged(self):
         client = _make_simple_client('{"key": "value"}')
-        result, inp, out = await client._generate_response(MESSAGES)
+        result = await client._generate_response(MESSAGES)
         assert result == {'key': 'value'}
-        assert inp == 10
-        assert out == 5
 
     @pytest.mark.asyncio
     async def test_json_code_fence(self):
         client = _make_simple_client('```json\n{"key": "value"}\n```')
-        result, _, _ = await client._generate_response(MESSAGES)
+        result = await client._generate_response(MESSAGES)
         assert result == {'key': 'value'}
 
     @pytest.mark.asyncio
     async def test_plain_code_fence(self):
         client = _make_simple_client('```\n{"key": "value"}\n```')
-        result, _, _ = await client._generate_response(MESSAGES)
+        result = await client._generate_response(MESSAGES)
         assert result == {'key': 'value'}
 
     @pytest.mark.asyncio
     async def test_code_fence_with_extra_whitespace(self):
         client = _make_simple_client('```json\n  {"key": "value"}  \n```')
-        result, _, _ = await client._generate_response(MESSAGES)
+        result = await client._generate_response(MESSAGES)
         assert result == {'key': 'value'}
 
     @pytest.mark.asyncio
-    async def test_token_counts_returned(self):
-        client = _make_simple_client('{"ok": true}', prompt_tokens=42, completion_tokens=7)
-        result, inp, out = await client._generate_response(MESSAGES)
+    async def test_recovers_json_with_trailing_text(self):
+        client = _make_simple_client('{"ok": true}\n\nWait, let me reconsider...')
+        result = await client._generate_response(MESSAGES)
         assert result == {'ok': True}
-        assert inp == 42
-        assert out == 7
 
     @pytest.mark.asyncio
     async def test_arbitrary_language_tag_fence(self):
         """Fences with non-json language tags (e.g. ```jsonl, ```text) are stripped."""
         client = _make_simple_client('```jsonl\n{"key": "value"}\n```')
-        result, _, _ = await client._generate_response(MESSAGES)
+        result = await client._generate_response(MESSAGES)
         assert result == {'key': 'value'}
 
     @pytest.mark.asyncio
     async def test_mixed_case_language_tag(self):
         """Fences with mixed-case language tags (e.g. ```Json) are stripped."""
         client = _make_simple_client('```Json\n{"key": "value"}\n```')
-        result, _, _ = await client._generate_response(MESSAGES)
+        result = await client._generate_response(MESSAGES)
         assert result == {'key': 'value'}
 
     @pytest.mark.asyncio
@@ -189,6 +175,7 @@ class TestCodeFenceStripping:
 # ---------------------------------------------------------------------------
 # Structured-output-mode tests  (generate_response path)
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.asyncio
 async def test_defaults_to_json_schema_response_format():

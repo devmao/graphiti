@@ -28,13 +28,14 @@ from pydantic import BaseModel
 from ..prompts.models import Message
 from .client import LLMClient, get_extraction_language_instruction
 from .config import DEFAULT_MAX_TOKENS, LLMConfig, ModelSize
-from .errors import EmptyResponseError, RateLimitError, RefusalError
+from .errors import EmptyResponseError, RateLimitError
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = 'gpt-4.1-mini'
 
 StructuredOutputMode = Literal['json_schema', 'json_object']
+
 
 def _extract_first_json_value(text: str) -> str | None:
     """Find the first complete top-level JSON object or array in `text`.
@@ -89,6 +90,7 @@ def _extract_first_json_value(text: str) -> str | None:
                 return s[start : i + 1]
     return None
 
+
 class OpenAIGenericClient(LLMClient):
     """
     OpenAIClient is a client class for interacting with OpenAI's language models.
@@ -108,9 +110,6 @@ class OpenAIGenericClient(LLMClient):
         max_tokens (int): The maximum number of tokens to generate in a response.
         structured_output_mode (StructuredOutputMode): How structured output is requested.
     """
-
-
-    MAX_RETRIES: int = 2
 
     def __init__(
         self,
@@ -198,7 +197,7 @@ class OpenAIGenericClient(LLMClient):
         response_model: type[BaseModel] | None = None,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         model_size: ModelSize = ModelSize.medium,
-    ) -> tuple[dict[str, typing.Any], int, int]:
+    ) -> dict[str, typing.Any]:
         openai_messages: list[ChatCompletionMessageParam] = []
         for m in messages:
             m.content = self._clean_input(m.content)
@@ -215,9 +214,10 @@ class OpenAIGenericClient(LLMClient):
                 response_format=self._build_response_format(response_model),  # type: ignore[arg-type]
             )
 
-            # --- diagnostic logging ---
             raw_content = response.choices[0].message.content if response.choices else None
-            finish_reason = response.choices[0].finish_reason if response.choices else None
+            finish_reason = (
+                getattr(response.choices[0], 'finish_reason', None) if response.choices else None
+            )
             logger.debug(
                 'LLM response: model=%s, content type=%s, len=%s, '
                 'finish_reason=%s, usage=%s, first 500 chars: %.500r',
@@ -225,18 +225,11 @@ class OpenAIGenericClient(LLMClient):
                 type(raw_content).__name__,
                 len(raw_content) if raw_content else 'None',
                 finish_reason,
-                response.usage,
+                getattr(response, 'usage', None),
                 raw_content,
             )
 
             result = raw_content or ''
-
-            # --- token tracking (Copilot/OpenRouter backends) ---
-            input_tokens = 0
-            output_tokens = 0
-            if response.usage:
-                input_tokens = response.usage.prompt_tokens or 0
-                output_tokens = response.usage.completion_tokens or 0
 
             # Guard against empty/None responses before attempting to parse.
             if not result.strip():
@@ -246,8 +239,7 @@ class OpenAIGenericClient(LLMClient):
             # Copilot) wrap around JSON responses despite json_object format.
             result = self._strip_code_fences(result)
 
-            parsed = json.loads(result)
-            return parsed, input_tokens, output_tokens
+            return json.loads(result)
         except openai.RateLimitError as e:
             raise RateLimitError from e
         except json.JSONDecodeError as e:
@@ -266,7 +258,7 @@ class OpenAIGenericClient(LLMClient):
                         len(result),
                         len(extracted),
                     )
-                    return parsed, input_tokens, output_tokens
+                    return parsed
             logger.error(
                 'LLM response is not valid JSON (model=%s, first 200 chars: %.200r): %s',
                 self.model or DEFAULT_MODEL,
@@ -322,69 +314,13 @@ class OpenAIGenericClient(LLMClient):
                 attributes['prompt.name'] = prompt_name
             span.add_attributes(attributes)
 
-
-            retry_count = 0
-            last_error = None
-
-            while retry_count <= self.MAX_RETRIES:
-                try:
-                    response, input_tokens, output_tokens = await self._generate_response(
-                        messages, response_model, max_tokens=max_tokens, model_size=model_size
-                    )
-                    self.token_tracker.record(prompt_name or 'unknown', input_tokens, output_tokens)
-                    return response
-                except (RateLimitError, RefusalError):
-                    # These errors should not trigger retries
-                    span.set_status('error', str(last_error))
-                    raise
-                except (
-                    openai.APITimeoutError,
-                    openai.APIConnectionError,
-                    openai.InternalServerError,
-                ):
-                    # Let OpenAI's client handle these retries
-                    span.set_status('error', str(last_error))
-                    raise
-                except Exception as e:
-                    last_error = e
-
-                    # Don't retry if we've hit the max retries
-                    if retry_count >= self.MAX_RETRIES:
-                        logger.error(f'Max retries ({self.MAX_RETRIES}) exceeded. Last error: {e}')
-                        span.set_status('error', str(e))
-                        span.record_exception(e)
-                        raise
-
-                    retry_count += 1
-
-                    # Classify the error for clearer logging
-                    err_type = type(e).__name__
-                    if isinstance(e, json.JSONDecodeError):
-                        retry_reason = 'invalid JSON (likely markdown code fence wrapping)'
-                    elif 'validation error' in str(e).lower():
-                        retry_reason = f'schema validation mismatch — {str(e).splitlines()[0]}'
-                    else:
-                        retry_reason = str(e)
-
-                    # Construct a detailed error message for the LLM
-                    error_context = (
-                        f'The previous response attempt was invalid. '
-                        f'Error type: {err_type}. '
-                        f'Error details: {str(e)}. '
-                        f'Please try again with a valid response, ensuring the output matches '
-                        f'the expected format and constraints.'
-                    )
-
-                    error_message = Message(role='user', content=error_context)
-                    messages.append(error_message)
-                    logger.warning(
-                        'Retrying after %s (attempt %d/%d): %s',
-                        retry_reason,
-                        retry_count,
-                        self.MAX_RETRIES,
-                        err_type,
-                    )
-
-            # If we somehow get here, raise the last error
-            span.set_status('error', str(last_error))
-            raise last_error or Exception('Max retries exceeded with no specific error')
+            try:
+                # Delegate to the base tenacity wrapper so transient JSONDecodeError /
+                # RateLimitError get bounded backoff without mutating prompts between attempts.
+                return await self._generate_response_with_retry(
+                    messages, response_model, max_tokens=max_tokens, model_size=model_size
+                )
+            except Exception as e:
+                span.set_status('error', str(e))
+                span.record_exception(e)
+                raise
