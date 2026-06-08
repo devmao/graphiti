@@ -28,22 +28,13 @@ from pydantic import BaseModel
 from ..prompts.models import Message
 from .client import LLMClient, get_extraction_language_instruction
 from .config import DEFAULT_MAX_TOKENS, LLMConfig, ModelSize
-from .errors import EmptyResponseError, RateLimitError
+from .errors import EmptyResponseError, RateLimitError, RefusalError
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = 'gpt-4.1-mini'
 
 StructuredOutputMode = Literal['json_schema', 'json_object']
-
-# Regex to strip markdown code fences (```json ... ```, ```JSON ... ```,
-# ```jsonl ... ```, or bare ``` ... ```).  Case-insensitive and accepts any
-# language tag so we catch all variants Claude might produce.
-_MD_FENCE_RE = re.compile(
-    r'^\s*```\w*\s*\n?(.*?)\n?\s*```\s*$',
-    re.DOTALL,
-)
-
 
 def _extract_first_json_value(text: str) -> str | None:
     """Find the first complete top-level JSON object or array in `text`.
@@ -98,7 +89,6 @@ def _extract_first_json_value(text: str) -> str | None:
                 return s[start : i + 1]
     return None
 
-
 class OpenAIGenericClient(LLMClient):
     """
     OpenAIClient is a client class for interacting with OpenAI's language models.
@@ -118,6 +108,7 @@ class OpenAIGenericClient(LLMClient):
         max_tokens (int): The maximum number of tokens to generate in a response.
         structured_output_mode (StructuredOutputMode): How structured output is requested.
     """
+
 
     MAX_RETRIES: int = 2
 
@@ -253,14 +244,7 @@ class OpenAIGenericClient(LLMClient):
 
             # Strip markdown code fences that some models (e.g. Claude via
             # Copilot) wrap around JSON responses despite json_object format.
-            fence_match = _MD_FENCE_RE.match(result)
-            if fence_match:
-                logger.debug(
-                    'Stripped markdown code fence from LLM response (model=%s, len=%d)',
-                    self.model or DEFAULT_MODEL,
-                    len(result),
-                )
-                result = fence_match.group(1)
+            result = self._strip_code_fences(result)
 
             parsed = json.loads(result)
             return parsed, input_tokens, output_tokens
@@ -338,7 +322,7 @@ class OpenAIGenericClient(LLMClient):
                 attributes['prompt.name'] = prompt_name
             span.add_attributes(attributes)
 
-<<<<<<< HEAD
+
             retry_count = 0
             last_error = None
 
